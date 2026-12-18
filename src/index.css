@@ -719,10 +719,12 @@ input:focus, select:focus, textarea:focus {
 .datetime-row { display: flex; gap: 6px; }
 .datetime-row .date-input-ro-wrapper { flex: 1.4; min-width: 0; }
 
-/* data + ora (start/sfarsit): ocupa tot randul pe ecran ingust, iar pe ecran
-   lat (3 coloane) doua coloane - ca data si ora sa se vada complet. Data si
-   ora au latimi fixe, suficiente pentru "zz/ll/aaaa" si "hh:mm" cu iconita */
-.dt-span { grid-column: 1 / -1; }
+/* blocul de sus din formular: data/ora (stanga) si Traineri/Sali (dreapta),
+   doua coloane independente - fiecare isi are propria inaltime. Pe ecran
+   ingust, totul curge pe o singura coloana (start, sfarsit, traineri, sali).
+   Data si ora au latimi fixe, suficiente pentru "zz/ll/aaaa" si "hh:mm" */
+.dt-block { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr; gap: 9px 14px; align-items: start; }
+.dt-left, .dt-right { display: flex; flex-direction: column; gap: 9px; min-width: 0; }
 .datetime-row-wide { align-items: center; flex-wrap: wrap; }
 .datetime-row-wide .date-input-ro-wrapper { flex: 0 0 150px; }
 .datetime-row-wide .time-input-ro-wrapper { flex: 0 0 110px; }
@@ -778,7 +780,9 @@ input:focus, select:focus, textarea:focus {
 @media (min-width: 900px) {
   .modal-card { max-width: 820px; }
   .course-form { grid-template-columns: repeat(3, 1fr); }
-  .dt-span { grid-column: span 2; }
+  /* aceeasi grila de 3 coloane ca formularul, ca sa se alinieze cu campurile de dedesubt */
+  .dt-block { grid-template-columns: repeat(3, 1fr); }
+  .dt-left { grid-column: span 2; }
 }
 
 /* ---------- Admin ---------- */

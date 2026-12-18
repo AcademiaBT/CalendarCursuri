@@ -814,10 +814,15 @@ export default function CourseModal({ initialDate, course, onClose, onSaved, ini
             </label>
           )}
 
-          {/* data + ora de start ocupa doua coloane (pe ecran lat), cu
-              bifa "curs de o zi" in acelasi rand - ca sa se vada complet
-              toate valorile, fara sa taie textul din campuri */}
-          <div className="dt-field dt-span">
+          {/* blocul de sus, in doua coloane INDEPENDENTE (pe ecran lat): in
+              stanga data/ora de start si de sfarsit, una sub alta; in dreapta
+              Traineri si Sali. Fiecare coloana are inaltimea ei - Traineri si
+              Sali isi schimba inaltimea (etichete, sugestii), iar datele nu
+              mai ramaneau departate una de alta din cauza asta. Bifa "curs de
+              o zi" sta in randul datei de start. */}
+          <div className="dt-block">
+            <div className="dt-left">
+          <div className="dt-field">
             <span>Data + ora start *</span>
             <div className="datetime-row datetime-row-wide">
               <DateInputRO required disabled={!canEdit} value={form.start_date} onChange={updateStartDate} />
@@ -833,6 +838,20 @@ export default function CourseModal({ initialDate, course, onClose, onSaved, ini
               </label>
             </div>
           </div>
+          <div className="dt-field">
+            <span>Data + ora sfarsit *</span>
+            <div className="datetime-row datetime-row-wide">
+              <DateInputRO
+                required
+                disabled={!canEdit || sameDayCourse}
+                value={form.end_date}
+                onChange={(v) => update('end_date', v)}
+              />
+              <TimeInputRO disabled={!canEdit} value={form.end_time} onChange={(v) => update('end_time', v)} />
+            </div>
+          </div>
+            </div>
+            <div className="dt-right">
           <label>
             Traineri *
             <div className="trainer-tags">
@@ -878,18 +897,6 @@ export default function CourseModal({ initialDate, course, onClose, onSaved, ini
             )}
           </label>
 
-          <div className="dt-field dt-span">
-            <span>Data + ora sfarsit *</span>
-            <div className="datetime-row datetime-row-wide">
-              <DateInputRO
-                required
-                disabled={!canEdit || sameDayCourse}
-                value={form.end_date}
-                onChange={(v) => update('end_date', v)}
-              />
-              <TimeInputRO disabled={!canEdit} value={form.end_time} onChange={(v) => update('end_time', v)} />
-            </div>
-          </div>
           <label>
             Sali *
             <div className="trainer-tags">
@@ -940,6 +947,9 @@ export default function CourseModal({ initialDate, course, onClose, onSaved, ini
               <FuzzySuggestion suggestion={fuzzyHint.suggestion} onAccept={acceptFuzzy} onDismiss={dismissFuzzy} />
             )}
           </label>
+
+            </div>
+          </div>
 
           <label>
             Tip curs *
