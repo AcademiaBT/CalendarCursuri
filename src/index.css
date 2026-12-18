@@ -238,6 +238,82 @@ input:focus, select:focus, textarea:focus {
   font-weight: 600;
 }
 .legend-pill input[type="checkbox"] { accent-color: currentColor; }
+/* valoare din legenda fara cursuri in perioada afisata - estompata, dar
+   ramane vizibila si bifabila (filtrul arata TOTI responsabilii) */
+.legend-pill-faded { opacity: 0.5; }
+
+/* filtrul din legenda cu multe valori: buton + panou cu cautare */
+.legend-filter-wrap { position: relative; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.legend-filter-btn {
+  height: 28px;
+  padding: 0 12px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--text);
+  border: 1px solid var(--border);
+  cursor: pointer;
+}
+.legend-filter-btn:hover { background: var(--accent-soft); }
+.legend-selected-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 4px 0 9px;
+  border-radius: 12px;
+  border: 1px solid;
+  font-size: 12px;
+}
+.legend-selected-chip button {
+  background: none;
+  color: inherit;
+  padding: 0 4px;
+  font-size: 14px;
+  line-height: 1;
+  opacity: 0.7;
+  cursor: pointer;
+}
+.legend-selected-chip button:hover { opacity: 1; }
+.legend-filter-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  width: 300px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(20, 24, 40, 0.2);
+  padding: 10px;
+  z-index: 90;
+}
+.legend-filter-search { width: 100%; margin-bottom: 8px; }
+.legend-filter-list { max-height: 260px; overflow-y: auto; }
+.legend-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 2px;
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+}
+.legend-filter-row input[type="checkbox"] { margin: 0; cursor: pointer; }
+.legend-filter-dot { width: 10px; height: 10px; border-radius: 50%; border: 1px solid; flex: 0 0 10px; }
+.legend-filter-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.legend-filter-name.faded { color: var(--text-muted); }
+.legend-filter-count { font-size: 11.5px; color: var(--text-muted); }
+.legend-filter-empty { font-size: 12px; color: var(--text-muted); padding: 8px 2px; }
+.legend-filter-footer { display: flex; gap: 14px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
+.legend-filter-footer button {
+  background: none;
+  padding: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+  cursor: pointer;
+}
 
 .legend-select-all {
   font-size: 12px;
@@ -557,7 +633,7 @@ input:focus, select:focus, textarea:focus {
 .icon-btn { background: none; color: var(--text-muted); font-size: 16px; padding: 4px 8px; }
 
 .course-form { display: grid; grid-template-columns: 1fr 1fr; gap: 9px 14px; }
-.course-form label { display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; font-weight: 600; color: var(--text-muted); }
+.course-form label, .course-form .dt-field { display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; font-weight: 600; color: var(--text-muted); }
 .course-form input, .course-form select, .course-form textarea { padding: 7px 9px; }
 .combo-hint { font-size: 10.5px; font-weight: 500; color: var(--text-muted); }
 
@@ -608,6 +684,11 @@ input:focus, select:focus, textarea:focus {
 .trainer-add-row { display: flex; gap: 6px; }
 .trainer-add-row input { flex: 1; min-width: 0; }
 .trainer-add-row button { padding: 0 12px; font-weight: 700; }
+/* la trainer, campul de companie sta pe al doilea rand (sub nume + buton "+"),
+   ca numele sa aiba loc suficient in coloana ingusta */
+.trainer-add-row-stacked { flex-wrap: wrap; }
+.trainer-add-row-stacked button { order: 2; }
+.trainer-add-row-stacked input:nth-of-type(2) { order: 3; flex: 1 1 100%; }
 .form-warning {
   background: #fff3cd;
   color: #8a6d00;
@@ -637,29 +718,58 @@ input:focus, select:focus, textarea:focus {
 .span-2-of-3 { grid-column: span 2; }
 .datetime-row { display: flex; gap: 6px; }
 .datetime-row .date-input-ro-wrapper { flex: 1.4; min-width: 0; }
-.datetime-row input[type="time"] { flex: 1; min-width: 0; }
 
-/* coloana cu checkbox-ul "curs de o zi", langa data de start - aliniata pe
-   verticala cu celelalte campuri (eticheta invizibila &nbsp; ocupa acelasi
-   spatiu ca un label text real, ca inputul/checkbox-ul sa porneasca de la
-   aceeasi inaltime ca restul campurilor din rand) */
-.same-day-toggle span:first-child { visibility: hidden; }
-.same-day-toggle-inner {
-  display: flex;
+/* data + ora (start/sfarsit): ocupa tot randul pe ecran ingust, iar pe ecran
+   lat (3 coloane) doua coloane - ca data si ora sa se vada complet. Data si
+   ora au latimi fixe, suficiente pentru "zz/ll/aaaa" si "hh:mm" cu iconita */
+.dt-span { grid-column: 1 / -1; }
+.datetime-row-wide { align-items: center; flex-wrap: wrap; }
+.datetime-row-wide .date-input-ro-wrapper { flex: 0 0 150px; }
+.datetime-row-wide .time-input-ro-wrapper { flex: 0 0 110px; }
+/* bifa "curs de o zi", in acelasi rand cu data/ora de start */
+.course-form .same-day-inline {
+  flex-direction: row;
   align-items: center;
   gap: 5px;
+  margin-left: 8px;
   font-weight: 400;
   font-size: 12px;
   color: var(--text);
-  height: 34px;
   cursor: pointer;
 }
-.same-day-toggle-inner input[type="checkbox"] { margin: 0; cursor: pointer; }
-/* pe ecrane mai inguste, grila nu mai are 3 coloane - golul de aliniere de
-   langa Sala nu mai e necesar (elementele oricum se reordoneaza pe randuri) */
-@media (max-width: 899px) {
-  .same-day-spacer { display: none; }
+.same-day-inline input[type="checkbox"] { margin: 0; cursor: pointer; }
+
+/* campul de ora propriu (format 24h), cu lista de ore la 30 de minute */
+.time-input-ro-wrapper { position: relative; display: flex; align-items: center; min-width: 0; }
+.time-input-ro-wrapper input[type="text"] { width: 100%; padding-right: 34px; }
+.time-input-ro-list {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 0;
+  min-width: 100%;
+  max-height: 220px;
+  overflow-y: auto;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 6px 18px rgba(20, 24, 40, 0.18);
+  z-index: 30;
+  padding: 4px;
 }
+.time-input-ro-option {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: none;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 400;
+  padding: 5px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.time-input-ro-option:hover { background: var(--accent-soft); }
+.time-input-ro-option.selected { background: var(--accent-soft); font-weight: 700; }
 .modal-actions { display: flex; gap: 10px; align-items: center; margin-top: 6px; }
 .modal-actions .spacer { flex: 1; }
 
@@ -668,6 +778,7 @@ input:focus, select:focus, textarea:focus {
 @media (min-width: 900px) {
   .modal-card { max-width: 820px; }
   .course-form { grid-template-columns: repeat(3, 1fr); }
+  .dt-span { grid-column: span 2; }
 }
 
 /* ---------- Admin ---------- */

@@ -7,6 +7,7 @@ import useNavbarOffset from '../../hooks/useNavbarOffset'
 import { SECURITY_FEATURES } from '../../config/securityFeatures'
 import ChangePasswordSection from './ChangePasswordSection'
 import MfaSection from './MfaSection'
+import BackupDownloadSection from './BackupDownloadSection'
 
 const COLOR_MODE_OPTIONS = [
   { value: 'duration', label: 'Durata cursului (implicit)' },
@@ -198,6 +199,7 @@ export default function SettingsPage() {
 
       <ChangePasswordSection />
       {SECURITY_FEATURES.mfa && <MfaSection />}
+      <BackupDownloadSection />
 
       <div className="admin-section">
         <h3>Alertă cursuri neclarificate (TBD)</h3>

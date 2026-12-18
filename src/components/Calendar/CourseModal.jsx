@@ -6,6 +6,7 @@ import { normalizeForCompare, findFuzzyMatch } from '../../utils/fuzzyMatch'
 import { roomDisplayName, parseRoomDisplay } from '../../utils/roomDisplay'
 import { timesOverlap } from '../../utils/timeOverlap'
 import DateInputRO from '../DateInputRO'
+import TimeInputRO from '../TimeInputRO'
 
 const COURSE_TYPES = ['TBD', 'live', 'online', 'blended']
 
@@ -69,6 +70,11 @@ function friendlyDbError(err, fallback) {
     return 'Exista deja o valoare cu acest nume in lista. Inchide si redeschide formularul, apoi incearca din nou.'
   }
   return err?.message || fallback
+}
+
+function trainerDisplay(t) {
+  const company = (t.company || '').trim()
+  return company ? `${t.name} (${company})` : t.name
 }
 
 function findMatch(list, rawValue) {
@@ -140,6 +146,13 @@ export default function CourseModal({ initialDate, course, onClose, onSaved, ini
   // textul din campul "adauga trainer" - separat de form.trainers (lista
   // deja adaugata), ca sa poata fi golit dupa fiecare adaugare
   const [trainerInput, setTrainerInput] = useState('')
+  // compania trainerului nou (sau a unui trainer existent care inca n-are
+  // companie) - se completeaza odata cu numele; identitatea trainerului
+  // ramane doar numele (compania e informativa)
+  const [trainerCompanyInput, setTrainerCompanyInput] = useState('')
+  // { [nume normalizat]: companie } - companiile introduse pentru trainerii
+  // adaugati deja in lista cursului, dar inca nesalvate in baza de date
+  const [pendingTrainerCompanies, setPendingTrainerCompanies] = useState({})
   // la fel, pentru campul "adauga sala" - plus un camp separat pentru oras,
   // folosit doar cand se creeaza o sala noua (daca alegi una deja
   // existenta din sugestii, orasul ei e deja inclus in text)
@@ -177,7 +190,13 @@ export default function CourseModal({ initialDate, course, onClose, onSaved, ini
     })
   }, [])
 
-  const trainerNames = ['TBD', ...trainers.filter((t) => t.active).map((t) => t.name)]
+  // in lista de sugestii, trainerul apare ca "Nume (Companie)" (doar numele,
+  // daca nu are companie)
+  const trainerOptions = ['TBD', ...trainers.filter((t) => t.active).map(trainerDisplay)]
+  const typedTrainer = findTrainerByText(trainerInput)
+  // compania unui trainer existent care deja o are nu se schimba de aici
+  // (doar adminul o poate corecta din Administrare)
+  const trainerCompanyLocked = Boolean(typedTrainer && (typedTrainer.company || '').trim())
   const roomNames = ['TBD', ...rooms.filter((r) => r.active).map(roomDisplayName)]
   const responsibleNames = ['TBD', ...responsiblePersons.filter((r) => r.active).map((r) => r.name)]
 
@@ -224,6 +243,41 @@ export default function CourseModal({ initialDate, course, onClose, onSaved, ini
   // adauga un nume in lista de traineri a cursului - scoate "TBD" daca era
   // acolo ca placeholder (nu are sens sa ramana amestecat cu nume reale),
   // si nu adauga duplicate (comparatie dupa normalizare, nu text exact)
+  // potriveste un text (nume simplu sau "Nume (Companie)") cu un trainer
+  // existent din lista
+  function findTrainerByText(text) {
+    const v = normalizeForCompare(text)
+    if (!v) return null
+    return trainers.find((t) => normalizeForCompare(t.name) === v || normalizeForCompare(trainerDisplay(t)) === v) || null
+  }
+  // text scris + companie scrisa -> { name, company, existing }. Daca textul
+  // e un trainer existent, se foloseste numele lui canonic. Pentru un trainer
+  // nou scris ca "Nume (Companie)", partea din paranteza devine companie
+  // (cand campul separat de companie e gol).
+  function resolveTrainerEntry(rawText, companyText) {
+    const raw = (rawText || '').trim()
+    const existing = findTrainerByText(raw)
+    if (existing) return { name: existing.name, company: (companyText || '').trim(), existing }
+    let name = raw
+    let company = (companyText || '').trim()
+    const m = raw.match(/^(.*\S)\s*\(([^()]+)\)\s*$/)
+    if (m && !company) {
+      name = m[1].trim()
+      company = m[2].trim()
+    }
+    return { name, company, existing: null }
+  }
+  // textul din chip: "Nume (Companie)" cand compania e cunoscuta (din lista
+  // sau introdusa acum, inca nesalvata)
+  function trainerChipLabel(name) {
+    if (name === 'TBD') return name
+    const existing = findTrainerByText(name)
+    const saved = existing ? (existing.company || '').trim() : ''
+    const pending = pendingTrainerCompanies[normalizeForCompare(existing ? existing.name : name)] || ''
+    const company = saved || pending
+    return company ? `${name} (${company})` : name
+  }
+
   function addTrainerToArray(rawName) {
     const raw = (rawName || '').trim()
     if (!raw) return
@@ -265,17 +319,33 @@ export default function CourseModal({ initialDate, course, onClose, onSaved, ini
   function handleAddTrainer() {
     const raw = trainerInput.trim()
     if (!raw) return
-    const existingNames = trainers.map((t) => t.name)
-    const alreadyExists = existingNames.some((n) => normalizeForCompare(n) === normalizeForCompare(raw))
-    if (!alreadyExists) {
-      const suggestion = findFuzzyMatch(raw, existingNames)
+    const entry = resolveTrainerEntry(raw, trainerCompanyInput)
+    if (!entry.existing) {
+      const suggestion = findFuzzyMatch(entry.name, trainers.map((t) => t.name))
       if (suggestion) {
-        setFuzzyHint({ field: 'trainer', suggestion, pendingValue: raw })
+        setFuzzyHint({ field: 'trainer', suggestion, pendingValue: entry.name, pendingCompany: entry.company })
         return
       }
     }
-    addTrainerToArray(raw)
+    commitTrainer(entry.name, entry.company)
+  }
+  // adauga trainerul in lista cursului si retine compania introdusa (daca
+  // trainerul e nou sau inca nu are companie) pentru salvarea ulterioara
+  function commitTrainer(name, company) {
+    addTrainerToArray(name)
+    const existing = findTrainerByText(name)
+    const cleanCompany = (company || '').trim()
+    if (cleanCompany && !(existing && (existing.company || '').trim())) {
+      setPendingTrainerCompanies((prev) => ({ ...prev, [normalizeForCompare(existing ? existing.name : name)]: cleanCompany }))
+    }
     setTrainerInput('')
+    setTrainerCompanyInput('')
+  }
+  function onTrainerInputChange(value) {
+    setTrainerInput(value)
+    // alegerea unui trainer existent din lista completeaza singura compania
+    const found = findTrainerByText(value)
+    if (found) setTrainerCompanyInput((found.company || '').trim())
   }
   // aceeasi logica, pentru campul de adaugare sala - cu o diferenta: pot
   // exista doua sali cu acelasi nume, in orase diferite, deci identitatea
@@ -307,8 +377,7 @@ export default function CourseModal({ initialDate, course, onClose, onSaved, ini
   function acceptFuzzy() {
     if (!fuzzyHint) return
     if (fuzzyHint.field === 'trainer') {
-      addTrainerToArray(fuzzyHint.suggestion)
-      setTrainerInput('')
+      commitTrainer(fuzzyHint.suggestion, fuzzyHint.pendingCompany)
     } else if (fuzzyHint.field === 'room') {
       addRoomToArray(fuzzyHint.suggestion)
       setRoomInput('')
@@ -320,8 +389,7 @@ export default function CourseModal({ initialDate, course, onClose, onSaved, ini
   }
   function dismissFuzzy() {
     if (fuzzyHint?.field === 'trainer' && fuzzyHint.pendingValue) {
-      addTrainerToArray(fuzzyHint.pendingValue)
-      setTrainerInput('')
+      commitTrainer(fuzzyHint.pendingValue, fuzzyHint.pendingCompany)
     } else if (fuzzyHint?.field === 'room' && fuzzyHint.pendingValue) {
       addRoomToArray(fuzzyHint.pendingValue)
       setRoomInput('')
@@ -447,13 +515,13 @@ export default function CourseModal({ initialDate, course, onClose, onSaved, ini
     setter?.((prev) => (prev.some((item) => item.id === row.id) ? prev : [...prev, row]))
   }
 
-  async function ensureListValue(table, list, rawValue, { transform } = {}) {
+  async function ensureListValue(table, list, rawValue, { transform, extra } = {}) {
     const value = (rawValue || '').trim()
     if (!value || value === 'TBD') return value
     const existing = findMatch(list, value)
     if (existing) return existing.name
     const nameToInsert = transform ? transform(value) : value
-    const { data, error } = await supabase.from(table).insert({ name: nameToInsert, active: true }).select().single()
+    const { data, error } = await supabase.from(table).insert({ name: nameToInsert, active: true, ...(extra || {}) }).select().single()
     if (error) {
       // exista deja (creata intre timp - de alt user, sau la o salvare
       // anterioara): o folosim pe cea existenta, nu mai dam eroare
@@ -473,11 +541,27 @@ export default function CourseModal({ initialDate, course, onClose, onSaved, ini
   // aplica ensureListValue (auto-creare + normalizare canonica) pe FIECARE
   // trainer din lista - returneaza numele canonice, fara duplicate, si fara
   // sa amestece "TBD" cu nume reale
-  async function ensureTrainersList(rawTrainers) {
+  async function ensureTrainersList(rawTrainers, companiesByName = {}) {
     const canonical = []
     for (const raw of rawTrainers) {
       if (!raw || raw === 'TBD') continue
-      const name = await ensureListValue('trainers', trainers, raw, { transform: toProperCase })
+      const company = companiesByName[normalizeForCompare(raw)] || ''
+      const existing = findMatch(trainers, raw)
+      const name = await ensureListValue('trainers', trainers, raw, {
+        transform: toProperCase,
+        extra: company ? { company } : undefined,
+      })
+      // trainer existent care nu avea companie: o completam (functia din
+      // baza de date accepta doar completarea unui camp gol, de orice user)
+      if (existing && company && !(existing.company || '').trim()) {
+        const { error: companyError } = await supabase.rpc('set_trainer_company', {
+          p_trainer_id: existing.id,
+          p_company: company,
+        })
+        if (!companyError) {
+          setTrainers((prev) => prev.map((t) => (t.id === existing.id ? { ...t, company } : t)))
+        }
+      }
       if (!canonical.some((n) => normalizeForCompare(n) === normalizeForCompare(name))) canonical.push(name)
     }
     return canonical.length > 0 ? canonical : ['TBD']
@@ -545,11 +629,19 @@ export default function CourseModal({ initialDate, course, onClose, onSaved, ini
     const roomCity = roomCityInput.trim()
     const roomAlreadyExists = rooms.some((r) => normalizeForCompare(roomDisplayName(r)) === normalizeForCompare(roomRaw))
     const roomCombinedInput = roomRaw && roomCity && !roomAlreadyExists ? `${roomRaw} (${roomCity})` : roomRaw
-    const effectiveTrainers = mergeArrayInput(form.trainers, trainerInput)
+    // trainerul scris dar neadaugat cu "+" : ii rezolvam numele (si compania)
+    // la fel ca la "+", ca "Nume (Companie)" sa nu ajunga ca nume
+    const typedTrainerEntry = trainerInput.trim() ? resolveTrainerEntry(trainerInput, trainerCompanyInput) : null
+    const companiesByName = { ...pendingTrainerCompanies }
+    if (typedTrainerEntry && typedTrainerEntry.company && !(typedTrainerEntry.existing && (typedTrainerEntry.existing.company || '').trim())) {
+      companiesByName[normalizeForCompare(typedTrainerEntry.name)] = typedTrainerEntry.company
+    }
+    const effectiveTrainers = mergeArrayInput(form.trainers, typedTrainerEntry ? typedTrainerEntry.name : '')
     const effectiveRooms = mergeArrayInput(form.rooms, roomCombinedInput)
     if (trainerInput.trim() || roomRaw) {
       setForm((f) => ({ ...f, trainers: effectiveTrainers, rooms: effectiveRooms }))
       setTrainerInput('')
+      setTrainerCompanyInput('')
       setRoomInput('')
       setRoomCityInput('')
     }
@@ -558,7 +650,7 @@ export default function CourseModal({ initialDate, course, onClose, onSaved, ini
 
     let trainerNames, roomNames, responsibleName
     try {
-      trainerNames = await ensureTrainersList(effectiveTrainers)
+      trainerNames = await ensureTrainersList(effectiveTrainers, companiesByName)
       roomNames = await ensureRoomsList(effectiveRooms)
       responsibleName = await ensureListValue('responsible_persons', responsiblePersons, form.responsible)
     } catch (err) {
@@ -722,72 +814,82 @@ export default function CourseModal({ initialDate, course, onClose, onSaved, ini
             </label>
           )}
 
-          <label>
-            Data + ora start *
-            <div className="datetime-row">
+          {/* data + ora de start ocupa doua coloane (pe ecran lat), cu
+              bifa "curs de o zi" in acelasi rand - ca sa se vada complet
+              toate valorile, fara sa taie textul din campuri */}
+          <div className="dt-field dt-span">
+            <span>Data + ora start *</span>
+            <div className="datetime-row datetime-row-wide">
               <DateInputRO required disabled={!canEdit} value={form.start_date} onChange={updateStartDate} />
-              <input type="time" disabled={!canEdit} value={form.start_time || ''} onChange={(e) => update('start_time', e.target.value)} />
+              <TimeInputRO disabled={!canEdit} value={form.start_time} onChange={(v) => update('start_time', v)} />
+              <label className="same-day-inline">
+                <input
+                  type="checkbox"
+                  disabled={!canEdit}
+                  checked={sameDayCourse}
+                  onChange={(e) => toggleSameDayCourse(e.target.checked)}
+                />
+                curs de o zi
+              </label>
             </div>
-          </label>
-          <label className="same-day-toggle">
-            <span>&nbsp;</span>
-            <span className="same-day-toggle-inner">
-              <input
-                type="checkbox"
-                disabled={!canEdit}
-                checked={sameDayCourse}
-                onChange={(e) => toggleSameDayCourse(e.target.checked)}
-              />
-              curs de o zi
-            </span>
-          </label>
+          </div>
           <label>
             Traineri *
             <div className="trainer-tags">
               {form.trainers.map((t) => (
                 <span key={t} className="trainer-tag">
-                  {t}
+                  {trainerChipLabel(t)}
                   {canEdit && (
                     <button type="button" onClick={() => removeTrainer(t)} aria-label={`Elimina ${t}`}>×</button>
                   )}
                 </span>
               ))}
             </div>
-            <div className="combo-field trainer-add-row">
+            <div className="combo-field trainer-add-row trainer-add-row-stacked">
               <input
                 list="trainer-options"
                 disabled={!canEdit}
                 autoComplete="off"
                 value={trainerInput}
-                onChange={(e) => setTrainerInput(e.target.value)}
+                onChange={(e) => onTrainerInputChange(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleAddTrainer() } }}
                 placeholder="adauga trainer..."
+              />
+              <input
+                disabled={!canEdit || trainerCompanyLocked}
+                autoComplete="off"
+                value={trainerCompanyInput}
+                onChange={(e) => setTrainerCompanyInput(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleAddTrainer() } }}
+                placeholder="companie (optional)"
+                title={trainerCompanyLocked
+                  ? 'Compania acestui trainer e deja completata - o poate corecta doar adminul, din Administrare'
+                  : 'Compania / vendorul trainerului (informativ). Se salveaza odata cu trainerul nou, sau completeaza compania unui trainer existent care n-are una.'}
               />
               <button type="button" className="secondary-btn" onClick={handleAddTrainer} disabled={!canEdit || !trainerInput.trim()}>
                 +
               </button>
             </div>
             <datalist id="trainer-options">
-              {trainerNames.map((n) => <option key={n} value={n} />)}
+              {trainerOptions.map((n) => <option key={n} value={n} />)}
             </datalist>
             {fuzzyHint?.field === 'trainer' && (
               <FuzzySuggestion suggestion={fuzzyHint.suggestion} onAccept={acceptFuzzy} onDismiss={dismissFuzzy} />
             )}
           </label>
 
-          <label>
-            Data + ora sfarsit *
-            <div className="datetime-row">
+          <div className="dt-field dt-span">
+            <span>Data + ora sfarsit *</span>
+            <div className="datetime-row datetime-row-wide">
               <DateInputRO
                 required
                 disabled={!canEdit || sameDayCourse}
                 value={form.end_date}
                 onChange={(v) => update('end_date', v)}
               />
-              <input type="time" disabled={!canEdit} value={form.end_time || ''} onChange={(e) => update('end_time', e.target.value)} />
+              <TimeInputRO disabled={!canEdit} value={form.end_time} onChange={(v) => update('end_time', v)} />
             </div>
-          </label>
-          <div className="same-day-spacer" />
+          </div>
           <label>
             Sali *
             <div className="trainer-tags">

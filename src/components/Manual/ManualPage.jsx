@@ -37,7 +37,8 @@ export default function ManualPage() {
         <ul>
           <li>
             <strong>Navigare</strong>: „Luna anterioară" / „Luna următoare" (sau echivalentul
-            săptămânal), „Azi" — sare direct la ziua curentă, și <strong>„Salt la"</strong> — alegi
+            săptămânal) și „Azi" — sare direct la ziua curentă — stau grupate în stânga barei;
+            <strong>„Salt la"</strong> — alegi
             o dată oarecare dintr-un calendar, aplicația sare direct la luna/săptămâna care o
             conține.
           </li>
@@ -46,7 +47,11 @@ export default function ManualPage() {
             cursului, după responsabil, sau după categorie. Legenda de sub bara de navigare arată
             exact ce înseamnă fiecare culoare și are checkbox-uri — poți ascunde temporar anumite
             valori din calendar (ex: ascunzi tot ce e „Pustiu'", rămân doar cursurile altor
-            responsabili).
+            responsabili). La modul Responsabil, legenda arată <strong>toți responsabilii activi</strong>,
+            nu doar pe cei din perioada afișată (cei fără cursuri aici apar estompați). Până la 8
+            valori apar ca etichete colorate; peste 8, legenda trece automat pe un buton
+            „Responsabili: X din Y" care deschide un panou cu căutare. Selecția ta se reține în
+            browser și se reia la următoarea deschidere a aplicației.
           </li>
           <li>
             <strong>Cursuri neclarificate (TBD)</strong>: dacă trainerul, sala sau responsabilul nu
@@ -85,13 +90,22 @@ export default function ManualPage() {
         </p>
         <ul>
           <li>
+            <strong>Data și ora</strong>: data se scrie ca zz/ll/aaaa, ora în format 24h (hh:mm).
+            În câmpul de oră poți scrie direct („9", „930", „17:45") sau alege din lista cu ore la
+            30 de minute (butonul cu ceas).
+          </li>
+          <li>
             <strong>Curs de o zi</strong> (debifat implicit) — dacă bifezi, data de sfârșit rămâne
             mereu sincronizată cu data de start.
           </li>
           <li>
             <strong>Traineri</strong>: câmp cu mai multe valori (co-facilitare — un curs poate avea
             mai mulți traineri deodată). Tastezi un nume și apeși „+" sau Enter ca să-l adaugi;
-            fiecare trainer adăugat apare ca o etichetă cu „×" de eliminare.
+            fiecare trainer adăugat apare ca o etichetă cu „×" de eliminare. Lângă nume poți completa
+            și <strong>compania / vendorul</strong> trainerului (opțional): în listă și în etichetă
+            apare ca „Nume (Companie)", iar pe cardul de hover din calendar compania se vede lângă
+            nume. Compania unui trainer existent care n-are una o poți completa de aici; una deja
+            completată o corectează doar adminul, din Administrare.
           </li>
           <li>
             <strong>Trainer / Sală / Responsabil</strong>: scrii direct în câmp — dacă numele nu
@@ -165,6 +179,12 @@ export default function ManualPage() {
             <strong>Alertă cursuri neclarificate (TBD)</strong>: cu câte zile înainte să fii
             avertizat, sau dezactivare completă a alertei pentru contul tău.
           </li>
+          <li>
+            <strong>Backup calendar</strong>: butonul „Descarcă backup" generează pe loc un fișier
+            Excel cu toate cursurile (inclusiv cele anulate), fără email. Are două foi: „Cursuri"
+            (ușor de citit și de filtrat) și „Import" (formatul de la Administrare → Import
+            cursuri, ca să poată fi încărcat înapoi).
+          </li>
           <li><strong>Schimbă parola</strong>: oricând, indiferent de politica de expirare.</li>
         </ul>
       </section>
@@ -205,6 +225,8 @@ export default function ManualPage() {
             responsabil necunoscute se creează automat; un curs poate avea mai mulți traineri
             într-o singură celulă, separați prin virgulă. Rândurile cu sală/trainer deja ocupate
             sunt respinse una câte una (restul se importă normal), cu un raport clar la final.
+            Un fișier de backup (din Setări sau de pe email) se poate încărca direct: se folosește
+            automat foaia „Import", iar coloana „Anulat" (Da) importă cursul ca anulat.
           </li>
           <li>
             <strong>Useri</strong>: leagă fiecare cont de rol (user/admin) și de unul sau mai mulți

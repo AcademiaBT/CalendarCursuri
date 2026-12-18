@@ -7,7 +7,7 @@ import { normalizeForCompare } from '../../utils/fuzzyMatch'
 import { roomDisplayName, parseRoomDisplay } from '../../utils/roomDisplay'
 import { timesOverlap } from '../../utils/timeOverlap'
 import ListGrid from './ListGrid'
-import { matchHeaderToField, parseExcelDate, parseExcelTime, dateToISO, parseTrainersList, parseRoomsList } from '../../utils/courseImport'
+import { matchHeaderToField, parseExcelDate, parseExcelTime, dateToISO, parseTrainersList, parseRoomsList, pickImportSheetName, parseCancelledFlag } from '../../utils/courseImport'
 
 // Nume de coloana acceptate in Excel pentru randul de antet (daca exista) -
 // orice alt text de pe prima coloana e tratat ca fiind chiar o valoare de
@@ -819,7 +819,8 @@ function ImportCoursesPanel() {
       // incercate pe partea de citire (UTC sau locala). Ocolim complet
       // problema, lucrand doar cu numere.
       const workbook = XLSX.read(buffer, { type: 'array' })
-      const sheet = workbook.Sheets[workbook.SheetNames[0]]
+      // un fisier de backup are doua foi - o folosim pe cea numita "Import"
+      const sheet = workbook.Sheets[pickImportSheetName(workbook.SheetNames)]
       const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true, defval: '' })
 
       if (rows.length < 2) {
@@ -893,13 +894,17 @@ function ImportCoursesPanel() {
           }
           responsibleName = await ensureListValue('responsible_persons', respCache, record.responsible)
 
-          const roomConflict = await findRoomsConflict(roomNames, startDateIso, endDateIso, startTime, endTime)
+          // curs anulat = nu mai ocupa sala/trainerul, deci nu se verifica
+          // suprapunerea (aceeasi regula ca in formularul de curs)
+          const isCancelled = parseCancelledFlag(record.cancelled)
+
+          const roomConflict = isCancelled ? null : await findRoomsConflict(roomNames, startDateIso, endDateIso, startTime, endTime)
           if (roomConflict) {
             const err = new Error(`cel putin una dintre salile "${roomNames.join(', ')}" e deja rezervata de cursul "${roomConflict.name}" in acest interval`)
             err.conflictCourse = roomConflict
             throw err
           }
-          const trainerConflict = await findTrainersConflict(trainerNames, startDateIso, endDateIso, startTime, endTime)
+          const trainerConflict = isCancelled ? null : await findTrainersConflict(trainerNames, startDateIso, endDateIso, startTime, endTime)
           if (trainerConflict) {
             const err = new Error(`cel putin unul dintre trainerii "${trainerNames.join(', ')}" e deja programat la cursul "${trainerConflict.name}" in acest interval`)
             err.conflictCourse = trainerConflict
@@ -923,6 +928,7 @@ function ImportCoursesPanel() {
             invite_mail: (record.invite_mail ?? '').toString().trim() || null,
             catering: (record.catering ?? '').toString().trim() || null,
             notes: (record.notes ?? '').toString().trim() || null,
+            cancelled: isCancelled,
             created_by: user.id,
             created_by_email: user.email,
             updated_by_email: user.email,
@@ -992,6 +998,7 @@ function ImportCoursesPanel() {
           <li><strong>Sala</strong> - optional, implicit TBD. La fel ca Trainer, poti pune mai multe sali intr-o singura celula, separate prin virgula - pentru cursuri cu multi participanti, care nu incap intr-o singura sala. Daca exista doua sali cu acelasi nume, in orase diferite, scrie-l ca "Nume (Oras)" (ex: "Sala 1 (Cluj)"), ca sa fie clar despre care e vorba.</li>
           <li><strong>Responsabil</strong> - optional, implicit TBD.</li>
           <li>Un nume (trainer/sala/responsabil) care nu exista deja in lista se creeaza automat, exact ca la adaugarea manuala a unui curs.</li>
+          <li><strong>Fisier de backup</strong>: poti incarca direct fisierul descarcat din Setari → Backup calendar; se foloseste automat foaia "Import". Coloana optionala "Anulat" (Da) importa cursul ca anulat.</li>
           <li>Restul coloanelor (Grup participanti, Nr. participanti, Categorie, Public tinta, Mail invitare, Catering, Observatii) sunt optionale.</li>
           <li><strong>Ordinea coloanelor nu conteaza</strong> - fiecare e recunoscuta dupa denumirea din antet (primul rand al fisierului), nu dupa pozitie.</li>
           <li>Randurile cu sala sau trainer deja ocupate in acel interval sunt respinse automat (aceeasi regula ca la adaugarea manuala) - restul randurilor se importa normal; vezi raportul de mai jos, dupa import.</li>

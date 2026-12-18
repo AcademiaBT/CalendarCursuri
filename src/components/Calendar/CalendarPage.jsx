@@ -15,6 +15,7 @@ import CourseModal from './CourseModal'
 import MonthGrid from './MonthGrid'
 import WeekGrid, { DEFAULT_DAYS_BLOCK_WIDTH, DEFAULT_ATTR_COL_WIDTH, DEFAULT_ROW_HEIGHT } from './WeekGrid'
 import HelpTooltip from '../HelpTooltip'
+import LegendFilter, { INLINE_LIMIT } from './LegendFilter'
 import DateInputRO from '../DateInputRO'
 import useNavbarOffset from '../../hooks/useNavbarOffset'
 import { suppressNextGhostClick } from '../../utils/dragHelpers'
@@ -26,6 +27,28 @@ const WEEKS_VISIBLE = 4
 // cheia folosita in legenda/filtru pentru cursurile fara valoare la
 // criteriul ales (responsabil TBD/gol, categorie goala)
 const UNCLARIFIED_LEGEND_KEY = '__unclarified__'
+
+// selectia din filtrul legendei (ce e ASCUNS, per mod de colorare) se retine
+// in browserul userului si se reia la urmatoarea deschidere. Retinem ce e
+// ascuns, nu ce e bifat: un responsabil nou apare astfel bifat implicit,
+// nu ascuns din greseala.
+const HIDDEN_LEGEND_STORAGE_PREFIX = 'calendarHiddenLegend:'
+function loadHiddenLegend(mode) {
+  try {
+    const raw = window.localStorage.getItem(HIDDEN_LEGEND_STORAGE_PREFIX + mode)
+    const parsed = raw ? JSON.parse(raw) : []
+    return new Set(Array.isArray(parsed) ? parsed : [])
+  } catch {
+    return new Set()
+  }
+}
+function saveHiddenLegend(mode, keys) {
+  try {
+    window.localStorage.setItem(HIDDEN_LEGEND_STORAGE_PREFIX + mode, JSON.stringify([...keys]))
+  } catch {
+    // browser fara stocare locala (ex: fereastra privata) - filtrul merge, doar nu se retine
+  }
+}
 
 export default function CalendarPage() {
   const { profile, updatePreferences, bumpTbdRefresh } = useAuth()
@@ -72,6 +95,22 @@ export default function CalendarPage() {
   const [hoverInfo, setHoverInfo] = useState(null) // { course, top, left } | null
   const [hoveredCourseId, setHoveredCourseId] = useState(null) // pentru highlight/glow pe curs in tot calendarul
   const [dayDetail, setDayDetail] = useState(null) // Date | null - ziua pentru care aratam lista completa
+  // toti responsabilii activi (din Administrare) - filtrul din legenda ii arata
+  // pe TOTI, nu doar pe cei care au cursuri in perioada afisata
+  const [activeResponsibles, setActiveResponsibles] = useState([])
+  // { [nume trainer]: companie } - pentru cardul de hover
+  const [trainerCompanies, setTrainerCompanies] = useState({})
+
+  useEffect(() => {
+    supabase.from('responsible_persons').select('name, active').then(({ data }) => {
+      setActiveResponsibles((data || []).filter((r) => r.active && r.name && r.name !== 'TBD').map((r) => r.name))
+    })
+    supabase.from('trainers').select('name, company').then(({ data }) => {
+      const map = {}
+      ;(data || []).forEach((t) => { if (t.company && t.company.trim()) map[t.name] = t.company.trim() })
+      setTrainerCompanies(map)
+    })
+  }, [])
 
   // click pe un curs din alerta TBD (montata global, in App.jsx) navigheaza
   // aici si trimite cursul de editat prin router state - il preluam si
@@ -177,12 +216,27 @@ export default function CalendarPage() {
   // hasUnclarified mai jos, care semnaleaza separat cazul acesta.
   const legendValues = useMemo(() => {
     if (colorPrefs.colorMode === 'responsible') {
-      return [...new Set(courses.map((c) => c.responsible).filter((r) => r && r !== 'TBD'))].sort((a, b) => a.localeCompare(b, 'ro'))
+      // toti responsabilii activi + cei care apar pe cursuri (ex: un
+      // responsabil dezactivat, dar cu cursuri in perioada afisata)
+      return [...new Set([...activeResponsibles, ...courses.map((c) => c.responsible).filter((r) => r && r !== 'TBD')])]
+        .sort((a, b) => a.localeCompare(b, 'ro'))
     }
     if (colorPrefs.colorMode === 'category') {
       return [...new Set(courses.map((c) => c.course_area).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ro'))
     }
     return []
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [courses, colorPrefs.colorMode, activeResponsibles])
+
+  // cate cursuri are fiecare valoare din legenda in perioada afisata (pentru
+  // estomparea valorilor fara cursuri si pentru numaratorul din panou)
+  const legendCountsInView = useMemo(() => {
+    const counts = {}
+    courses.forEach((c) => {
+      const key = colorPrefs.colorMode === 'responsible' ? c.responsible : c.course_area
+      if (key) counts[key] = (counts[key] || 0) + 1
+    })
+    return counts
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [courses, colorPrefs.colorMode])
 
@@ -201,15 +255,20 @@ export default function CalendarPage() {
   // debifarea ascunde acele cursuri din calendar (Lunar + Saptamanal +
   // lista de detalii pe zi). Tine minte doar cheile ASCUNSE, ca sa nu
   // trebuiasca sa cunoastem dinainte toate valorile posibile.
-  const [hiddenLegendKeys, setHiddenLegendKeys] = useState(new Set())
+  const [hiddenLegendKeys, setHiddenLegendKeys] = useState(() => loadHiddenLegend(colorPrefs.colorMode))
 
-  // schimbarea criteriului de colorare reseteaza filtrul - valorile din
-  // legenda sunt complet diferite intre Durata/Responsabil/Categorie, deci
-  // un filtru vechi nu mai are sens (si ar putea ascunde tot, fara sa fie
-  // evident de ce)
+  // fiecare criteriu de colorare (Durata/Responsabil/Categorie) are propriul
+  // filtru - valorile din legenda sunt complet diferite intre ele. La
+  // schimbarea criteriului incarcam filtrul retinut pentru acel criteriu.
   useEffect(() => {
-    setHiddenLegendKeys(new Set())
+    setHiddenLegendKeys(loadHiddenLegend(colorPrefs.colorMode))
   }, [colorPrefs.colorMode])
+
+  // orice modificare a filtrului se si retine (pentru criteriul curent)
+  function applyHiddenLegend(next) {
+    setHiddenLegendKeys(next)
+    saveHiddenLegend(colorPrefs.colorMode, next)
+  }
 
   function legendKeyFor(course) {
     if (colorPrefs.colorMode === 'responsible') {
@@ -222,12 +281,10 @@ export default function CalendarPage() {
   }
 
   function toggleLegendKey(key) {
-    setHiddenLegendKeys((prev) => {
-      const next = new Set(prev)
-      if (next.has(key)) next.delete(key)
-      else next.add(key)
-      return next
-    })
+    const next = new Set(hiddenLegendKeys)
+    if (next.has(key)) next.delete(key)
+    else next.add(key)
+    applyHiddenLegend(next)
   }
 
   // toate cheile din legenda curenta (indiferent de mod) - folosite de
@@ -239,10 +296,18 @@ export default function CalendarPage() {
   }, [colorPrefs.colorMode, legendValues, hasUnclarified])
 
   function hideAllLegend() {
-    setHiddenLegendKeys(new Set(allLegendKeys))
+    applyHiddenLegend(new Set(allLegendKeys))
   }
   function showAllLegend() {
-    setHiddenLegendKeys(new Set())
+    applyHiddenLegend(new Set())
+  }
+  // peste INLINE_LIMIT valori, legenda trece pe butonul cu panou (care are
+  // propriile "bifeaza tot / sterge tot"), deci link-ul general nu mai apare
+  const legendUsesPanel = colorPrefs.colorMode !== 'duration' && legendValues.length > INLINE_LIMIT
+  // stil (culoare) pentru o valoare din legenda
+  function legendStyleFor(value) {
+    const hex = colorPrefs.customColors[colorKeyFor(colorPrefs.colorMode, value)] || DEFAULT_NEUTRAL_GRAY
+    return styleFromHex(hex)
   }
 
   // cursurile efectiv afisate in calendar, dupa filtrul din legenda -
@@ -365,9 +430,9 @@ export default function CalendarPage() {
     <div className={`calendar-page ${viewMode === 'month' ? 'calendar-page-month' : 'calendar-page-week'}`}>
       <div className="calendar-toolbar">
         <button onClick={goToPrevious}>← {viewMode === 'month' ? 'Luna anterioara' : 'Saptamana anterioara'}</button>
-        <h2>{viewMode === 'month' ? formatMonthTitle(anchorDate) : weekRangeTitle}</h2>
         <button onClick={goToNext}>{viewMode === 'month' ? 'Luna urmatoare' : 'Saptamana urmatoare'} →</button>
         <button className="secondary-btn" onClick={() => setAnchorDate(new Date())}>Azi</button>
+        <h2>{viewMode === 'month' ? formatMonthTitle(anchorDate) : weekRangeTitle}</h2>
         <label className="jump-to-date">
           <span>Salt la</span>
           <DateInputRO
@@ -430,7 +495,7 @@ export default function CalendarPage() {
           </select>
         </label>
 
-        {allLegendKeys.length > 0 && (
+        {allLegendKeys.length > 0 && !legendUsesPanel && (
           <label className="legend-item legend-select-all" title="Arata/ascunde tot dintr-o data">
             <input
               type="checkbox"
@@ -457,43 +522,18 @@ export default function CalendarPage() {
             </label>
           ))
         ) : (
-          <>
-            {hasUnclarified && (
-              <label
-                className="legend-item legend-item-checkbox legend-pill"
-                style={{ background: '#8a94a630', borderColor: '#8a94a6' }}
-                title="Fundal gri neutru, cu eticheta TBD in rosu, direct pe bara"
-              >
-                <input
-                  type="checkbox"
-                  checked={!hiddenLegendKeys.has(UNCLARIFIED_LEGEND_KEY)}
-                  onChange={() => toggleLegendKey(UNCLARIFIED_LEGEND_KEY)}
-                />
-                <span className="unclarified-badge">TBD</span>
-              </label>
-            )}
-            {legendValues.map((value) => {
-              const hex = colorPrefs.customColors[colorKeyFor(colorPrefs.colorMode, value)] || DEFAULT_NEUTRAL_GRAY
-              const style = styleFromHex(hex)
-              return (
-                <label
-                  key={value}
-                  className="legend-item legend-item-checkbox legend-pill"
-                  style={{ background: style.bg, borderColor: style.border, color: style.text }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={!hiddenLegendKeys.has(value)}
-                    onChange={() => toggleLegendKey(value)}
-                  />
-                  {value}
-                </label>
-              )
-            })}
-            {legendValues.length === 0 && !hasUnclarified && (
-              <span className="legend-item legend-note">Niciun curs momentan.</span>
-            )}
-          </>
+          <LegendFilter
+            label={colorPrefs.colorMode === 'responsible' ? 'Responsabili' : 'Categorii'}
+            values={legendValues}
+            hiddenKeys={hiddenLegendKeys}
+            onToggle={toggleLegendKey}
+            onSetHidden={applyHiddenLegend}
+            styleFor={legendStyleFor}
+            countsInView={legendCountsInView}
+            fadeEmpty={colorPrefs.colorMode === 'responsible'}
+            unclarifiedKey={UNCLARIFIED_LEGEND_KEY}
+            hasUnclarified={hasUnclarified}
+          />
         )}
       </div>
 
@@ -585,7 +625,7 @@ export default function CalendarPage() {
             </div>
           )}
           {hoverInfo.course.trainers?.length > 0 && (
-            <div className="popover-row"><strong>Traineri:</strong> {hoverInfo.course.trainers.join(', ')}</div>
+            <div className="popover-row"><strong>Traineri:</strong> {hoverInfo.course.trainers.map((t) => (trainerCompanies[t] ? `${t} (${trainerCompanies[t]})` : t)).join(', ')}</div>
           )}
           {hoverInfo.course.rooms?.length > 0 && (
             <div className="popover-row"><strong>Sali:</strong> {hoverInfo.course.rooms.join(', ')}</div>

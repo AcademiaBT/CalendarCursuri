@@ -18,6 +18,8 @@ export const COLUMN_ALIASES = {
   invite_mail: ['mail invitare', 'email invitare', 'mail'],
   catering: ['catering'],
   notes: ['observatii', 'note', 'notes', 'obs'],
+  // coloana "Anulat" din foaia Import a backup-ului ("Da" = curs anulat)
+  cancelled: ['anulat', 'cancelled'],
 }
 
 // Coloanele fara de care un rand nu poate fi importat
@@ -131,4 +133,18 @@ export function parseRoomsList(rawValue) {
   if (!text) return ['TBD']
   const parts = text.split(',').map((p) => p.trim()).filter(Boolean)
   return parts.length > 0 ? parts : ['TBD']
+}
+
+// Un fisier de backup are doua foi: "Cursuri" (pentru citit) si "Import"
+// (formatul acestui import). Alegem foaia "Import" daca exista, altfel prima
+// foaie - ca fisierele facute dupa modelul de import (o singura foaie)
+// sa mearga ca pana acum.
+export function pickImportSheetName(sheetNames) {
+  const importSheet = sheetNames.find((name) => normalizeHeader(name) === 'import')
+  return importSheet || sheetNames[0]
+}
+
+// valoarea din coloana "Anulat": "Da" / "x" / "1" / "true" = curs anulat
+export function parseCancelledFlag(value) {
+  return ['da', 'yes', 'y', 'x', '1', 'true', 'anulat'].includes(normalizeHeader(value))
 }
