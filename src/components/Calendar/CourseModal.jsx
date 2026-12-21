@@ -3,6 +3,7 @@ import { supabase } from '../../supabaseClient'
 import { useAuth } from '../../contexts/AuthContext'
 import { toISODate } from '../../utils/dateHelpers'
 import { normalizeForCompare, findFuzzyMatch } from '../../utils/fuzzyMatch'
+import { DEFAULT_OWNERSHIP, OWNERSHIP_OPTIONS } from '../../utils/roomOwnership'
 import { roomDisplayName, parseRoomDisplay } from '../../utils/roomDisplay'
 import { timesOverlap } from '../../utils/timeOverlap'
 import DateInputRO from '../DateInputRO'
@@ -158,6 +159,12 @@ export default function CourseModal({ initialDate, course, onClose, onSaved, ini
   // existenta din sugestii, orasul ei e deja inclus in text)
   const [roomInput, setRoomInput] = useState('')
   const [roomCityInput, setRoomCityInput] = useState('')
+  // tipul salii NOI (Proprie / Externa) - implicit Externa; comutatorul apare
+  // doar cand numele scris nu e o sala existenta. Salile noi adaugate cu "+"
+  // isi pastreaza alegerea in pendingRoomOwnership pana la salvarea cursului,
+  // cand sunt create efectiv in baza de date.
+  const [roomOwnershipInput, setRoomOwnershipInput] = useState(DEFAULT_OWNERSHIP)
+  const [pendingRoomOwnership, setPendingRoomOwnership] = useState({})
   // { field, suggestion } | null - un singur banner de similaritate activ
   // odata, pentru campul pe care userul tocmai l-a parasit (onBlur)
   const [fuzzyHint, setFuzzyHint] = useState(null)
@@ -361,6 +368,7 @@ export default function CourseModal({ initialDate, course, onClose, onSaved, ini
     const city = roomCityInput.trim()
     const combined = alreadyExists || !city ? raw : `${raw} (${city})`
     if (!alreadyExists) {
+      setPendingRoomOwnership((p) => ({ ...p, [normalizeForCompare(combined)]: roomOwnershipInput }))
       const suggestion = findFuzzyMatch(combined, existingNames)
       if (suggestion) {
         setFuzzyHint({ field: 'room', suggestion, pendingValue: combined })
@@ -370,6 +378,7 @@ export default function CourseModal({ initialDate, course, onClose, onSaved, ini
     addRoomToArray(combined)
     setRoomInput('')
     setRoomCityInput('')
+    setRoomOwnershipInput(DEFAULT_OWNERSHIP)
   }
   // pentru Trainer/Sala, "accepta"/"respinge" adauga in lista (numele
   // sugerat, respectiv ce a scris userul) - pentru celelalte campuri
@@ -382,6 +391,7 @@ export default function CourseModal({ initialDate, course, onClose, onSaved, ini
       addRoomToArray(fuzzyHint.suggestion)
       setRoomInput('')
       setRoomCityInput('')
+      setRoomOwnershipInput(DEFAULT_OWNERSHIP)
     } else {
       update(fuzzyHint.field, fuzzyHint.suggestion)
     }
@@ -394,6 +404,7 @@ export default function CourseModal({ initialDate, course, onClose, onSaved, ini
       addRoomToArray(fuzzyHint.pendingValue)
       setRoomInput('')
       setRoomCityInput('')
+      setRoomOwnershipInput(DEFAULT_OWNERSHIP)
     }
     setFuzzyHint(null)
   }
@@ -572,13 +583,14 @@ export default function CourseModal({ initialDate, course, onClose, onSaved, ini
   // la ensureListValue. Daca valoarea scrisa se potriveste deja cu o sala
   // existenta (dupa numele combinat), o foloseste ca atare; altfel, separa
   // numele de oras si creeaza o sala noua, cu cele doua campuri completate.
-  async function ensureRoomValue(rawValue) {
+  async function ensureRoomValue(rawValue, ownershipByRoom = {}) {
     const value = (rawValue || '').trim()
     if (!value || value === 'TBD') return value
     const existing = rooms.find((r) => normalizeForCompare(roomDisplayName(r)) === normalizeForCompare(value))
     if (existing) return roomDisplayName(existing)
     const { name, city } = parseRoomDisplay(value)
-    const { data, error } = await supabase.from('rooms').insert({ name: toProperCase(name), city, active: true }).select().single()
+    const ownership = ownershipByRoom[normalizeForCompare(value)] || DEFAULT_OWNERSHIP
+    const { data, error } = await supabase.from('rooms').insert({ name: toProperCase(name), city, active: true, ownership }).select().single()
     if (error) throw error
     rememberCreated('rooms', data)
     return roomDisplayName(data)
@@ -586,11 +598,11 @@ export default function CourseModal({ initialDate, course, onClose, onSaved, ini
 
   // aplica ensureRoomValue pe FIECARE sala din lista - returneaza numele
   // combinate canonice, fara duplicate, fara sa amestece "TBD" cu nume reale
-  async function ensureRoomsList(rawRooms) {
+  async function ensureRoomsList(rawRooms, ownershipByRoom = {}) {
     const canonical = []
     for (const raw of rawRooms) {
       if (!raw || raw === 'TBD') continue
-      const name = await ensureRoomValue(raw)
+      const name = await ensureRoomValue(raw, ownershipByRoom)
       if (!canonical.some((n) => normalizeForCompare(n) === normalizeForCompare(name))) canonical.push(name)
     }
     return canonical.length > 0 ? canonical : ['TBD']
@@ -636,6 +648,9 @@ export default function CourseModal({ initialDate, course, onClose, onSaved, ini
     if (typedTrainerEntry && typedTrainerEntry.company && !(typedTrainerEntry.existing && (typedTrainerEntry.existing.company || '').trim())) {
       companiesByName[normalizeForCompare(typedTrainerEntry.name)] = typedTrainerEntry.company
     }
+    // tipul salilor noi: cele adaugate cu "+" + cea scrisa dar neadaugata inca
+    const ownershipByRoom = { ...pendingRoomOwnership }
+    if (roomRaw && !roomAlreadyExists) ownershipByRoom[normalizeForCompare(roomCombinedInput)] = roomOwnershipInput
     const effectiveTrainers = mergeArrayInput(form.trainers, typedTrainerEntry ? typedTrainerEntry.name : '')
     const effectiveRooms = mergeArrayInput(form.rooms, roomCombinedInput)
     if (trainerInput.trim() || roomRaw) {
@@ -644,6 +659,7 @@ export default function CourseModal({ initialDate, course, onClose, onSaved, ini
       setTrainerCompanyInput('')
       setRoomInput('')
       setRoomCityInput('')
+      setRoomOwnershipInput(DEFAULT_OWNERSHIP)
     }
 
     setBusy(true)
@@ -651,7 +667,7 @@ export default function CourseModal({ initialDate, course, onClose, onSaved, ini
     let trainerNames, roomNames, responsibleName
     try {
       trainerNames = await ensureTrainersList(effectiveTrainers, companiesByName)
-      roomNames = await ensureRoomsList(effectiveRooms)
+      roomNames = await ensureRoomsList(effectiveRooms, ownershipByRoom)
       responsibleName = await ensureListValue('responsible_persons', responsiblePersons, form.responsible)
     } catch (err) {
       setError(friendlyDbError(err, 'Nu am putut adauga automat valoarea noua in lista.'))
@@ -940,6 +956,22 @@ export default function CourseModal({ initialDate, course, onClose, onSaved, ini
                 +
               </button>
             </div>
+            {canEdit && roomInput.trim() && !rooms.some((r) => normalizeForCompare(roomDisplayName(r)) === normalizeForCompare(roomInput.trim())) && (
+              <div className="room-ownership-row" role="group" aria-label="Tip sala noua">
+                <span className="room-ownership-label">Sala noua:</span>
+                {OWNERSHIP_OPTIONS.slice().reverse().map((o) => (
+                  <button
+                    key={o.value}
+                    type="button"
+                    className={`room-ownership-btn ${roomOwnershipInput === o.value ? 'active' : ''}`}
+                    aria-pressed={roomOwnershipInput === o.value}
+                    onClick={() => setRoomOwnershipInput(o.value)}
+                  >
+                    {o.label}
+                  </button>
+                ))}
+              </div>
+            )}
             <datalist id="room-options">
               {roomNames.map((n) => <option key={n} value={n} />)}
             </datalist>

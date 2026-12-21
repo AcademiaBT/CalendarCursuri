@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../../supabaseClient'
 import { normalizeForCompare } from '../../utils/fuzzyMatch'
+import { ownershipLabel, parseOwnership, toggleOwnershipLabel } from '../../utils/roomOwnership'
 
 // Editare "stil Excel" pentru listele din Administrare (Traineri, Sali,
 // Responsabili): toate randurile sunt campuri editabile, te deplasezi cu
@@ -12,8 +13,14 @@ import { normalizeForCompare } from '../../utils/fuzzyMatch'
 // = jos / sus; sageti sus-jos = alt rand; sageti stanga-dreapta = alta celula
 // (cand cursorul e la marginea textului); Space = bifeaza "Activ"; Esc =
 // anuleaza modificarea din celula; Ctrl+Enter = rand nou; Ctrl+S = salveaza.
+// La coloana "Tip sala" (Proprie / Externa), Space schimba valoarea.
 
 const norm = (v) => (v === null || v === undefined ? '' : String(v).trim())
+
+// coloanele de tip "choice" (tipul salii) tin in celula ETICHETA afisata
+// ("Proprie" / "Externa"); in baza se salveaza valoarea ('proprie' / 'externa')
+const draftValueOf = (col, item) => (col.type === 'choice' ? ownershipLabel(item[col.key]) : norm(item[col.key]))
+const defaultDraftValue = (col) => (col.type === 'choice' ? ownershipLabel(col.defaultValue) : '')
 
 function friendlyError(err) {
   if (err?.code === '23505') return 'exista deja un rand cu acest nume (si oras)'
@@ -27,7 +34,7 @@ export default function ListGrid({ table, extraColumns, items, onSaved, onClose 
 
   const makeDraft = (item) => ({
     name: norm(item.name),
-    ...Object.fromEntries(extraColumns.map((c) => [c.key, norm(item[c.key])])),
+    ...Object.fromEntries(extraColumns.map((c) => [c.key, draftValueOf(c, item)])),
     active: item.active !== false,
   })
 
@@ -55,7 +62,8 @@ export default function ListGrid({ table, extraColumns, items, onSaved, onClose 
     for (const r of rows) {
       const d = r.draft
       const isNew = !r.id
-      const blank = isNew && !norm(d.name) && extraColumns.every((c) => !norm(d[c.key]))
+      // un rand nou e "gol" cat timp celulele sunt cele implicite (ex: Tip sala = Externa)
+      const blank = isNew && !norm(d.name) && extraColumns.every((c) => norm(d[c.key]) === defaultDraftValue(c))
       let changed = []
       if (!blank) {
         if (isNew) {
@@ -75,6 +83,7 @@ export default function ListGrid({ table, extraColumns, items, onSaved, onClose 
         extraColumns.forEach((c) => {
           const v = norm(d[c.key])
           if (c.type === 'number' && v !== '' && !/^\d+$/.test(v)) errors[c.key] = 'Numar intreg, 0 sau mai mare'
+          if (c.type === 'choice' && !parseOwnership(v)) errors[c.key] = 'Scrie Proprie sau Externa (sau apasa Space ca sa schimbi)'
         })
       }
       info[r.key] = { blank, dirty: changed.length > 0, changed, errors }
@@ -143,7 +152,7 @@ export default function ListGrid({ table, extraColumns, items, onSaved, onClose 
   function addRow() {
     newCounter.current += 1
     const key = `new-${newCounter.current}`
-    const draft = { name: '', ...Object.fromEntries(extraColumns.map((c) => [c.key, ''])), active: true }
+    const draft = { name: '', ...Object.fromEntries(extraColumns.map((c) => [c.key, defaultDraftValue(c)])), active: true }
     setRows((prev) => [{ key, id: null, original: null, draft }, ...prev])
     pendingFocus.current = { key, col: 0 }
   }
@@ -161,8 +170,12 @@ export default function ListGrid({ table, extraColumns, items, onSaved, onClose 
     if (e.nativeEvent.isComposing) return
     if (e.ctrlKey || e.metaKey) return // Ctrl+S / Ctrl+Enter sunt tratate la nivel de container
     const isCheckbox = colIdx === totalCols - 1
+    const column = colIdx >= 1 && colIdx <= totalCols - 2 ? extraColumns[colIdx - 1] : null
 
-    if (e.key === 'Enter') {
+    if (e.key === ' ' && column?.type === 'choice') {
+      e.preventDefault()
+      updateDraft(row.key, column.key, toggleOwnershipLabel(row.draft[column.key]))
+    } else if (e.key === 'Enter') {
       e.preventDefault()
       focusCell(rowIdx + (e.shiftKey ? -1 : 1), colIdx)
     } else if (e.key === 'ArrowDown') {
@@ -222,7 +235,7 @@ export default function ListGrid({ table, extraColumns, items, onSaved, onClose 
         else {
           const col = extraColumns.find((c) => c.key === f)
           const v = norm(r.draft[f])
-          payload[f] = v === '' ? null : col.type === 'number' ? Number(v) : v
+          payload[f] = col.type === 'choice' ? parseOwnership(v) : v === '' ? null : col.type === 'number' ? Number(v) : v
         }
       }
       if (r.id) {
@@ -241,7 +254,7 @@ export default function ListGrid({ table, extraColumns, items, onSaved, onClose 
         if (!saved.has(r.key)) return r
         const clean = {
           name: norm(r.draft.name),
-          ...Object.fromEntries(extraColumns.map((c) => [c.key, norm(r.draft[c.key])])),
+          ...Object.fromEntries(extraColumns.map((c) => [c.key, c.type === 'choice' ? ownershipLabel(parseOwnership(r.draft[c.key])) : norm(r.draft[c.key])])),
           active: r.draft.active,
         }
         return { ...r, id: saved.get(r.key), original: clean, draft: { ...clean } }

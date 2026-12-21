@@ -54,6 +54,16 @@ export default function ManualPage() {
             browser și se reia la următoarea deschidere a aplicației.
           </li>
           <li>
+            <strong>Filtru după orașul sălii</strong>: lângă filtrul de responsabili (în vizualizarea
+            lunară și în cea săptămânală) există un filtru separat „Oraș", cu toate orașele sălilor
+            din Administrare. Funcționează la fel: până la 8 orașe apar ca etichete, peste 8 devine
+            butonul „Orașe: X din Y" cu panou de căutare; orașele fără cursuri în perioada afișată
+            apar estompate, iar selecția se reține în browser. Un oraș nou apare bifat implicit.
+            Un curs se vede dacă <em>cel puțin una</em> dintre sălile lui e într-un oraș bifat.
+            Cursurile fără oraș (TBD, Online sau sală fără oraș) se controlează din bifa
+            „Fără oraș".
+          </li>
+          <li>
             <strong>Cursuri neclarificate (TBD)</strong>: dacă trainerul, sala sau responsabilul nu
             sunt încă decise, cursul apare cu fundal gri neutru și eticheta roșie „TBD" direct pe
             bară.
@@ -110,7 +120,9 @@ export default function ManualPage() {
           <li>
             <strong>Trainer / Sală / Responsabil</strong>: scrii direct în câmp — dacă numele nu
             există deja în listă, se creează automat la salvare (nu trebuie să-l adaugi separat din
-            Administrare). Dacă ce ai scris seamănă cu un nume deja existent (posibil typo), apare
+            Administrare). La o <strong>sală nouă</strong> apare sub câmp un comutator
+            „Proprie / Externă" (implicit <strong>Externă</strong>), iar alegerea se salvează odată
+            cu sala. Dacă ce ai scris seamănă cu un nume deja existent (posibil typo), apare
             un mesaj discret: „seamănă cu X, deja existent — folosește-l · nu, e nou".
           </li>
           <li>
@@ -201,6 +213,9 @@ export default function ManualPage() {
             salvate rămân cu numele vechi. La <strong>Săli</strong>, schimbarea numelui sau a
             orașului se propagă automat și în cursurile existente (o sală apare pe curs ca
             „Nume (Oraș)", iar două săli cu același nume din orașe diferite rămân distincte).
+            Fiecare sală are și un <strong>Tip sală</strong>: Proprie sau Externă (implicit
+            Externă). În grila de editare rapidă, tasta Space schimbă valoarea; în exportul și
+            importul Excel coloana „Tip sala" acceptă „Proprie" sau „Externă".
           </li>
           <li>
             <strong>Editare rapidă (grilă)</strong>: butonul „Editare rapidă (grilă)" de lângă
@@ -268,7 +283,9 @@ export default function ManualPage() {
           </li>
           <li>
             <strong>Săli</strong>: la fel, libere / ocupate. Poți filtra după oraș, după un text din numele sălii (fără să conteze majusculele sau diacriticele; orașul nu e inclus în căutare) și după
-            capacitate minimă. Dacă alegi un oraș, sălile fără oraș completat apar separat, într-o
+            capacitate minimă. Filtrul <strong>Tip sală</strong> (Toate / Proprii / Externe) este
+            implicit pe <strong>Proprii</strong>, iar fiecare sală e marcată „(proprie)" sau
+            „(externă)". Dacă alegi un oraș, sălile fără oraș completat apar separat, într-o
             secțiune restrânsă, ca să nu dispară din rezultate. Sălile fără capacitate completată
             nu sunt excluse când filtrezi după capacitate — sunt marcate „capacitate necompletată".
           </li>

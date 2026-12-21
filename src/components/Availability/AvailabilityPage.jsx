@@ -5,6 +5,7 @@ import { roomDisplayName } from '../../utils/roomDisplay'
 import { normalizeForCompare } from '../../utils/fuzzyMatch'
 import { timesOverlap } from '../../utils/timeOverlap'
 import DateInputRO from '../DateInputRO'
+import { OWNERSHIP_OWN, OWNERSHIP_EXTERNAL } from '../../utils/roomOwnership'
 
 const isoToDMY = (iso) => {
   if (!iso) return ''
@@ -41,6 +42,7 @@ function ResourceGroup({ entries, freeLabel, busyLabel, busyOpen = false }) {
           {free.map((e) => (
             <li key={e.key}>
               <strong>{e.label}</strong>
+              {e.tag && <span className="availability-tag"> ({e.tag})</span>}
               {e.meta && <span className="availability-meta"> · {e.meta}</span>}
             </li>
           ))}
@@ -53,6 +55,7 @@ function ResourceGroup({ entries, freeLabel, busyLabel, busyOpen = false }) {
             {busy.map((e) => (
               <li key={e.key}>
                 <strong>{e.label}</strong>
+                {e.tag && <span className="availability-tag"> ({e.tag})</span>}
                 {e.meta && <span className="availability-meta"> · {e.meta}</span>}
                 <ul className="availability-busy-courses">
                   {e.busy.map((c) => <li key={c.id}>{courseLine(c)}</li>)}
@@ -73,6 +76,8 @@ export default function AvailabilityPage() {
   const [startTime, setStartTime] = useState('09:00')
   const [endTime, setEndTime] = useState('17:00')
   const [cityFilter, setCityFilter] = useState('ALL') // 'ALL' | 'NONE' | nume oras
+  // tip sala: implicit doar cele proprii (cele externe se aleg explicit)
+  const [ownershipFilter, setOwnershipFilter] = useState(OWNERSHIP_OWN) // 'ALL' | 'proprie' | 'externa'
   const [minCapacity, setMinCapacity] = useState('')
   const [companyFilter, setCompanyFilter] = useState('ALL') // 'ALL' | 'NONE' | nume companie
   const [roomNameFilter, setRoomNameFilter] = useState('') // text cautat in denumirea salii
@@ -165,6 +170,7 @@ export default function AvailabilityPage() {
         const display = roomDisplayName(r)
         return display !== 'TBD' && display !== 'Online'
       })
+      .filter((r) => ownershipFilter === 'ALL' || (r.ownership === OWNERSHIP_OWN ? OWNERSHIP_OWN : OWNERSHIP_EXTERNAL) === ownershipFilter)
       // capacitate necompletata = nu putem exclude sala, o aratam cu mentiune
       .filter((r) => !capacityNeeded || r.capacity == null || r.capacity >= capacityNeeded)
       // textul cautat trebuie sa apara in NUMELE salii - orasul nu conteaza aici
@@ -179,12 +185,13 @@ export default function AvailabilityPage() {
           key: r.id,
           label: display,
           meta: metaParts.join(', '),
+          tag: r.ownership === OWNERSHIP_OWN ? 'proprie' : 'externa',
           hasCity: hasText(r.city),
           city: r.city,
           busy: busyCourses.filter((c) => (c.rooms || []).includes(display)),
         }
       })
-  }, [rooms, capacityNeeded, nameNeedle, busyCourses])
+  }, [rooms, capacityNeeded, nameNeedle, busyCourses, ownershipFilter])
 
   // Oras ales -> salile din acel oras, plus (separat, restrans) cele fara oras
   // completat, ca sa nu dispara nicio sala doar pentru ca nu are oras.
@@ -235,6 +242,14 @@ export default function AvailabilityPage() {
             <option value="ALL">Toate</option>
             {cityOptions.map((c) => <option key={c} value={c}>{c}</option>)}
             <option value="NONE">Fara oras</option>
+          </select>
+        </label>
+        <label className="availability-field">
+          <span>Tip sala</span>
+          <select value={ownershipFilter} onChange={(e) => setOwnershipFilter(e.target.value)}>
+            <option value="ALL">Toate</option>
+            <option value="proprie">Proprii</option>
+            <option value="externa">Externe</option>
           </select>
         </label>
         <label className="availability-field">

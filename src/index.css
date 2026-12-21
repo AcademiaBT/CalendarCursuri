@@ -1259,3 +1259,17 @@ input:focus, select:focus, textarea:focus {
 .list-grid tr.row-new td { background: #e7f0ff; }
 .list-grid td.cell-dirty { background: #fff4cc; }
 .list-grid td.cell-error { background: #fbe0e3; }
+
+/* comutator Proprie / Externa la crearea unei sali noi (formular curs) */
+.room-ownership-row { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+.room-ownership-label { font-size: 0.85rem; opacity: 0.8; }
+.room-ownership-btn {
+  padding: 3px 12px;
+  border: 1px solid var(--border, #c9ced6);
+  background: transparent;
+  color: inherit;
+  border-radius: 999px;
+  cursor: pointer;
+  font-size: 0.85rem;
+}
+.room-ownership-btn.active { background: var(--primary, #2563eb); border-color: var(--primary, #2563eb); color: #fff; }

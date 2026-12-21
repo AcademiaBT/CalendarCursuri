@@ -16,6 +16,8 @@ import MonthGrid from './MonthGrid'
 import WeekGrid, { DEFAULT_DAYS_BLOCK_WIDTH, DEFAULT_ATTR_COL_WIDTH, DEFAULT_ROW_HEIGHT } from './WeekGrid'
 import HelpTooltip from '../HelpTooltip'
 import LegendFilter, { INLINE_LIMIT } from './LegendFilter'
+import { roomDisplayName, parseRoomDisplay } from '../../utils/roomDisplay'
+import { normalizeForCompare } from '../../utils/fuzzyMatch'
 import DateInputRO from '../DateInputRO'
 import useNavbarOffset from '../../hooks/useNavbarOffset'
 import { suppressNextGhostClick } from '../../utils/dragHelpers'
@@ -49,6 +51,11 @@ function saveHiddenLegend(mode, keys) {
     // browser fara stocare locala (ex: fereastra privata) - filtrul merge, doar nu se retine
   }
 }
+
+// filtrul separat "Oras" are propriul set de chei ascunse, retinut in browser
+// (aceeasi stocare ca la legenda, sub o cheie proprie)
+const CITY_STORAGE_MODE = '__cities__'
+const NO_CITY_KEY = '__no_city__'
 
 export default function CalendarPage() {
   const { profile, updatePreferences, bumpTbdRefresh } = useAuth()
@@ -100,11 +107,14 @@ export default function CalendarPage() {
   const [activeResponsibles, setActiveResponsibles] = useState([])
   // { [nume trainer]: companie } - pentru cardul de hover
   const [trainerCompanies, setTrainerCompanies] = useState({})
+  // salile din Administrare ({ name, city }) - pentru filtrul dupa orasul salii
+  const [allRooms, setAllRooms] = useState([])
 
   useEffect(() => {
     supabase.from('responsible_persons').select('name, active').then(({ data }) => {
       setActiveResponsibles((data || []).filter((r) => r.active && r.name && r.name !== 'TBD').map((r) => r.name))
     })
+    supabase.from('rooms').select('name, city').then(({ data }) => setAllRooms(data || []))
     supabase.from('trainers').select('name, company').then(({ data }) => {
       const map = {}
       ;(data || []).forEach((t) => { if (t.company && t.company.trim()) map[t.name] = t.company.trim() })
@@ -310,14 +320,88 @@ export default function CalendarPage() {
     return styleFromHex(hex)
   }
 
+  // ---------- filtrul separat "Oras" ----------
+  // toate orasele salilor din Administrare (nu doar cele cu cursuri in perioada)
+  const cityValues = useMemo(() => {
+    const seen = new Map()
+    allRooms.forEach((r) => {
+      const city = (r.city || '').trim()
+      if (city) seen.set(normalizeForCompare(city), seen.get(normalizeForCompare(city)) || city)
+    })
+    return [...seen.values()].sort((a, b) => a.localeCompare(b, 'ro'))
+  }, [allRooms])
+
+  const [hiddenCityKeys, setHiddenCityKeys] = useState(() => loadHiddenLegend(CITY_STORAGE_MODE))
+  function applyHiddenCities(next) {
+    setHiddenCityKeys(next)
+    saveHiddenLegend(CITY_STORAGE_MODE, next)
+  }
+  function toggleCityKey(key) {
+    const next = new Set(hiddenCityKeys)
+    if (next.has(key)) next.delete(key)
+    else next.add(key)
+    applyHiddenCities(next)
+  }
+
+  // "Nume (Oras)" -> oras canonic (cel din Administrare); salile Online / TBD /
+  // fara oras nu au oras. Un curs poate avea mai multe sali, deci mai multe orase.
+  const cityOfRoom = useMemo(() => {
+    const byDisplay = new Map()
+    allRooms.forEach((r) => byDisplay.set(normalizeForCompare(roomDisplayName(r)), (r.city || '').trim()))
+    const canonical = new Map(cityValues.map((c) => [normalizeForCompare(c), c]))
+    return (roomText) => {
+      const key = normalizeForCompare(roomText)
+      const raw = byDisplay.has(key) ? byDisplay.get(key) : (parseRoomDisplay(roomText).city || '').trim()
+      return raw ? canonical.get(normalizeForCompare(raw)) || raw : ''
+    }
+  }, [allRooms, cityValues])
+
+  const citiesOfCourse = (course) => {
+    const out = new Set()
+    ;(course.rooms || []).forEach((r) => {
+      if (!r || r === 'TBD' || r === 'Online') return
+      const city = cityOfRoom(r)
+      if (city) out.add(city)
+    })
+    return out
+  }
+
+  // cate cursuri are fiecare oras in perioada afisata (+ cursurile fara oras)
+  const { cityCountsInView, noCityInView } = useMemo(() => {
+    const counts = {}
+    let noCity = 0
+    courses.forEach((c) => {
+      const cities = citiesOfCourse(c)
+      if (cities.size === 0) noCity += 1
+      cities.forEach((city) => { counts[city] = (counts[city] || 0) + 1 })
+    })
+    return { cityCountsInView: counts, noCityInView: noCity }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [courses, cityOfRoom])
+
+  const cityStyleFor = () => styleFromHex(DEFAULT_NEUTRAL_GRAY)
+
   // cursurile efectiv afisate in calendar, dupa filtrul din legenda -
   // legendValues/hasUnclarified de mai sus raman calculate din "courses"
   // (nefiltrat), ca butoanele sa nu dispara din legenda cand le debifezi
+  // Orasul: un curs se vede daca cel putin una din salile lui e intr-un oras
+  // bifat; cursurile fara oras (TBD / Online / sala fara oras) se vad cat timp
+  // "Fara oras" e bifat.
   const visibleCourses = useMemo(() => {
-    if (hiddenLegendKeys.size === 0) return courses
-    return courses.filter((c) => !hiddenLegendKeys.has(legendKeyFor(c)))
+    if (hiddenLegendKeys.size === 0 && hiddenCityKeys.size === 0) return courses
+    return courses.filter((c) => {
+      if (hiddenLegendKeys.size > 0 && hiddenLegendKeys.has(legendKeyFor(c))) return false
+      if (hiddenCityKeys.size > 0) {
+        const cities = [...citiesOfCourse(c)]
+        const shown = cities.length === 0
+          ? !hiddenCityKeys.has(NO_CITY_KEY)
+          : cities.some((city) => !hiddenCityKeys.has(city))
+        if (!shown) return false
+      }
+      return true
+    })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [courses, hiddenLegendKeys, colorPrefs.colorMode])
+  }, [courses, hiddenLegendKeys, hiddenCityKeys, colorPrefs.colorMode, cityOfRoom])
 
   // schimbarea modului de colorare direct din Calendar - se salveaza imediat
   // (aceeasi preferinta ca in Setari, profile.color_mode, sincronizata pe
@@ -535,6 +619,23 @@ export default function CalendarPage() {
             hasUnclarified={hasUnclarified}
           />
         )}
+
+        {/* filtru separat dupa orasul salii - la fel ca cel pentru responsabili */}
+        {cityValues.length <= INLINE_LIMIT && <span className="legend-item legend-note legend-city-label">Oraș:</span>}
+        <LegendFilter
+          label="Orașe"
+          values={cityValues}
+          hiddenKeys={hiddenCityKeys}
+          onToggle={toggleCityKey}
+          onSetHidden={applyHiddenCities}
+          styleFor={cityStyleFor}
+          countsInView={cityCountsInView}
+          fadeEmpty
+          unclarifiedKey={NO_CITY_KEY}
+          hasUnclarified
+          unclarifiedLabel="Fără oraș"
+          unclarifiedEmpty={noCityInView === 0}
+        />
       </div>
 
       {loading && (
@@ -585,7 +686,7 @@ export default function CalendarPage() {
                 onInlineUpdated={loadCourses}
                 onCourseHover={showHoverDetails}
                 onCourseLeave={clearHover}
-                filtersActive={hiddenLegendKeys.size > 0}
+                filtersActive={hiddenLegendKeys.size > 0 || hiddenCityKeys.size > 0}
                 scrollRef={(node) => registerWeekScroll(weekKey, node)}
                 onScrollSync={(scrollLeft) => syncFromWeek(weekKey, scrollLeft)}
               />

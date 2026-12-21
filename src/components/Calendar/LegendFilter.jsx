@@ -27,6 +27,8 @@ export default function LegendFilter({
   fadeEmpty,        // true: valorile fara cursuri in perioada afisata apar estompate
   unclarifiedKey,   // cheia pentru cursurile fara valoare (ex: responsabil TBD)
   hasUnclarified,   // exista cursuri fara valoare in perioada afisata?
+  unclarifiedLabel, // text pentru intrarea "fara valoare"; lipsa = eticheta rosie "TBD" (responsabil)
+  unclarifiedEmpty, // true: intrarea "fara valoare" apare estompata (niciun curs in perioada)
 }) {
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState('')
@@ -55,12 +57,12 @@ export default function LegendFilter({
 
   const unclarifiedPill = hasUnclarified && (
     <label
-      className="legend-item legend-item-checkbox legend-pill"
+      className={`legend-item legend-item-checkbox legend-pill${unclarifiedEmpty ? ' legend-pill-faded' : ''}`}
       style={{ background: '#8a94a630', borderColor: '#8a94a6' }}
-      title="Fundal gri neutru, cu eticheta TBD in rosu, direct pe bara"
+      title={unclarifiedLabel ? (unclarifiedEmpty ? 'Niciun curs in perioada afisata' : undefined) : 'Fundal gri neutru, cu eticheta TBD in rosu, direct pe bara'}
     >
       <input type="checkbox" checked={!hiddenKeys.has(unclarifiedKey)} onChange={() => onToggle(unclarifiedKey)} />
-      <span className="unclarified-badge">TBD</span>
+      {unclarifiedLabel ? unclarifiedLabel : <span className="unclarified-badge">TBD</span>}
     </label>
   )
 
@@ -95,7 +97,9 @@ export default function LegendFilter({
   const query = normalizeForCompare(search)
   const matches = (text) => !query || normalizeForCompare(text).includes(query)
   const visibleRows = [
-    ...(hasUnclarified && matches('TBD neclarificat') ? [{ key: unclarifiedKey, text: 'TBD (neclarificat)', unclarified: true }] : []),
+    ...(hasUnclarified && matches(unclarifiedLabel || 'TBD neclarificat')
+      ? [{ key: unclarifiedKey, text: unclarifiedLabel || 'TBD (neclarificat)', unclarified: true }]
+      : []),
     ...values.filter(matches).map((v) => ({ key: v, text: v })),
   ]
 
@@ -147,12 +151,12 @@ export default function LegendFilter({
           <div className="legend-filter-list">
             {visibleRows.map((row) => {
               const style = row.unclarified ? { border: '#8a94a6' } : styleFor(row.key)
-              const count = row.unclarified ? null : (countsInView?.[row.key] || 0)
+              const count = row.unclarified ? (unclarifiedLabel ? (unclarifiedEmpty ? 0 : null) : null) : (countsInView?.[row.key] || 0)
               return (
                 <label key={row.key} className="legend-filter-row">
                   <input type="checkbox" checked={!hiddenKeys.has(row.key)} onChange={() => onToggle(row.key)} />
                   <span className="legend-filter-dot" style={{ background: style.bg || '#8a94a630', borderColor: style.border }} />
-                  <span className={count === 0 && fadeEmpty ? 'legend-filter-name faded' : 'legend-filter-name'}>{row.text}</span>
+                  <span className={count === 0 && (fadeEmpty || row.unclarified) ? 'legend-filter-name faded' : 'legend-filter-name'}>{row.text}</span>
                   {count !== null && (
                     <span className="legend-filter-count">{count === 0 ? '0 aici' : count}</span>
                   )}

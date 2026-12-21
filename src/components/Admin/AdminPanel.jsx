@@ -7,6 +7,7 @@ import { normalizeForCompare } from '../../utils/fuzzyMatch'
 import { roomDisplayName, parseRoomDisplay } from '../../utils/roomDisplay'
 import { timesOverlap } from '../../utils/timeOverlap'
 import ListGrid from './ListGrid'
+import { OWNERSHIP_OPTIONS, ownershipLabel, parseOwnership } from '../../utils/roomOwnership'
 import { matchHeaderToField, parseExcelDate, parseExcelTime, dateToISO, parseTrainersList, parseRoomsList, pickImportSheetName, parseCancelledFlag } from '../../utils/courseImport'
 
 // Nume de coloana acceptate in Excel pentru randul de antet (daca exista) -
@@ -19,10 +20,15 @@ const HEADER_ALIASES = ['nume', 'name', 'denumire', 'trainer', 'sala', 'responsa
 const stripDiacritics = (v) => normalizeForCompare(String(v ?? '')).normalize('NFD').replace(/[\u0300-\u036f]/g, '')
 const normVal = (v) => (v === null || v === undefined ? '' : String(v).trim())
 
+// valorile implicite ale coloanelor de tip "choice" (ex: tipul salii)
+function defaultExtraFor(columns) {
+  return Object.fromEntries(columns.filter((c) => c.type === 'choice').map((c) => [c.key, c.defaultValue]))
+}
+
 function ListManager({ title, table, extraColumns = [], importHint }) {
   const [items, setItems] = useState([])
   const [name, setName] = useState('')
-  const [extra, setExtra] = useState({})
+  const [extra, setExtra] = useState(() => defaultExtraFor(extraColumns))
   const [error, setError] = useState('')
   const [importing, setImporting] = useState(false)
   const [importResult, setImportResult] = useState('')
@@ -49,7 +55,7 @@ function ListManager({ title, table, extraColumns = [], importHint }) {
     if (error) setError(error.message)
     else {
       setName('')
-      setExtra({})
+      setExtra(defaultExtraFor(extraColumns))
       load()
     }
   }
@@ -90,7 +96,8 @@ function ListManager({ title, table, extraColumns = [], importHint }) {
     const payload = { name: editDraft.name.trim() }
     for (const col of extraColumns) {
       const raw = editDraft.extra[col.key]
-      payload[col.key] = raw === '' || raw === undefined ? null : (col.type === 'number' ? Number(raw) : raw)
+      if (col.type === 'choice') payload[col.key] = raw || col.defaultValue
+      else payload[col.key] = raw === '' || raw === undefined ? null : (col.type === 'number' ? Number(raw) : raw)
     }
     const { error } = await supabase.from(table).update(payload).eq('id', item.id)
     if (error) setError(error.message)
@@ -113,7 +120,7 @@ function ListManager({ title, table, extraColumns = [], importHint }) {
     const data = items.map((it) => [
       it.id,
       it.name,
-      ...extraColumns.map((c) => it[c.key] ?? ''),
+      ...extraColumns.map((c) => (c.type === 'choice' ? ownershipLabel(it[c.key]) : (it[c.key] ?? ''))),
       it.active ? 'da' : 'nu',
     ])
     const sheet = XLSX.utils.aoa_to_sheet([headers, ...data])
@@ -162,6 +169,14 @@ function ListManager({ title, table, extraColumns = [], importHint }) {
       extraColumns.forEach((c, k) => {
         if (extraIdx[k] < 0) return // coloana lipseste din fisier - nu o atingem
         const raw = normVal(row[extraIdx[k]])
+        if (c.type === 'choice') {
+          // ex: tipul salii - celula goala = nu schimbam (coloana nu poate fi nula)
+          if (raw === '') return
+          const value = parseOwnership(raw)
+          if (value === null) { rowProblem = `${c.label} trebuie sa fie Proprie sau Externa`; return }
+          parsed[c.key] = value
+          return
+        }
         if (raw === '') { parsed[c.key] = null; return }
         if (c.type === 'number') {
           if (!/^\d+$/.test(raw)) { rowProblem = `${c.label} trebuie sa fie un numar intreg`; return }
@@ -276,6 +291,12 @@ function ListManager({ title, table, extraColumns = [], importHint }) {
         extraColumns.forEach((col, i) => {
           const raw = row[i + 1]
           if (raw === undefined || raw === null || String(raw).trim() === '') return
+          if (col.type === 'choice') {
+            // text nerecunoscut -> ramane valoarea implicita din baza (Externa)
+            const value = parseOwnership(raw)
+            if (value) record[col.key] = value
+            return
+          }
           if (col.type === 'number') {
             const n = Number(raw)
             if (!Number.isNaN(n)) record[col.key] = n
@@ -337,7 +358,17 @@ function ListManager({ title, table, extraColumns = [], importHint }) {
       <>
       <form className="admin-add-form" onSubmit={addItem}>
         <input placeholder="Nume" value={name} onChange={(e) => setName(e.target.value)} required />
-        {extraColumns.map((col) => (
+        {extraColumns.map((col) => (col.type === 'choice' ? (
+          <select
+            key={col.key}
+            aria-label={col.label}
+            title={col.label}
+            value={extra[col.key] || col.defaultValue}
+            onChange={(e) => setExtra((x) => ({ ...x, [col.key]: e.target.value }))}
+          >
+            {OWNERSHIP_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
+        ) : (
           <input
             key={col.key}
             type={col.type || 'text'}
@@ -345,7 +376,7 @@ function ListManager({ title, table, extraColumns = [], importHint }) {
             value={extra[col.key] || ''}
             onChange={(e) => setExtra((x) => ({ ...x, [col.key]: e.target.value }))}
           />
-        ))}
+        )))}
         <button type="submit">Adauga</button>
       </form>
 
@@ -398,12 +429,22 @@ function ListManager({ title, table, extraColumns = [], importHint }) {
                   </td>
                   {extraColumns.map((c) => (
                     <td key={c.key}>
-                      <input
-                        type={c.type || 'text'}
-                        value={editDraft.extra[c.key] ?? ''}
-                        onChange={(e) => setEditDraft((d) => ({ ...d, extra: { ...d.extra, [c.key]: e.target.value } }))}
-                        onKeyDown={(e) => handleEditKeyDown(e, item)}
-                      />
+                      {c.type === 'choice' ? (
+                        <select
+                          value={editDraft.extra[c.key] || c.defaultValue}
+                          onChange={(e) => setEditDraft((d) => ({ ...d, extra: { ...d.extra, [c.key]: e.target.value } }))}
+                          onKeyDown={(e) => handleEditKeyDown(e, item)}
+                        >
+                          {OWNERSHIP_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                        </select>
+                      ) : (
+                        <input
+                          type={c.type || 'text'}
+                          value={editDraft.extra[c.key] ?? ''}
+                          onChange={(e) => setEditDraft((d) => ({ ...d, extra: { ...d.extra, [c.key]: e.target.value } }))}
+                          onKeyDown={(e) => handleEditKeyDown(e, item)}
+                        />
+                      )}
                     </td>
                   ))}
                   <td>
@@ -418,7 +459,7 @@ function ListManager({ title, table, extraColumns = [], importHint }) {
               ) : (
                 <>
                   <td>{item.name}</td>
-                  {extraColumns.map((c) => <td key={c.key}>{item[c.key] ?? '-'}</td>)}
+                  {extraColumns.map((c) => <td key={c.key}>{c.type === 'choice' ? ownershipLabel(item[c.key]) : (item[c.key] ?? '-')}</td>)}
                   <td>
                     <input type="checkbox" checked={item.active} onChange={() => toggleActive(item)} />
                   </td>
@@ -1081,8 +1122,9 @@ export default function AdminPanel() {
         extraColumns={[
           { key: 'city', label: 'Oras', type: 'text' },
           { key: 'capacity', label: 'Capacitate', type: 'number' },
+          { key: 'ownership', label: 'Tip sala', type: 'choice', defaultValue: 'externa' },
         ]}
-        importHint="Fisier cu trei coloane: nume sala, oras (optional), capacitate (optional). Pot exista sali cu acelasi nume, in orase diferite - raman distincte."
+        importHint="Fisier cu patru coloane: nume sala, oras (optional), capacitate (optional), tip sala (Proprie / Externa, optional - implicit Externa). Pot exista sali cu acelasi nume, in orase diferite - raman distincte."
       />
       <ListManager title="Responsabili" table="responsible_persons" />
       <ImportCoursesPanel />
